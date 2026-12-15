@@ -301,16 +301,29 @@ media_mensal = total_geral / qtd_meses if qtd_meses > 0 else 0
 
 meses_ord = sorted(df_filt["Mês_Num"].unique())
 ultimo_mes_num = meses_ord[-1]
+nome_ult_mes = MESES[ultimo_mes_num - 1]
 var_texto = "Primeiro mês da base"
 
+df_cd_base = df_custos[df_custos["CD"].isin(cds_sel)]
 if ultimo_mes_num > 1:
-    df_cd_base = df_custos[df_custos["CD"].isin(cds_sel)]
     v_ult = df_cd_base[df_cd_base["Mês_Num"] == ultimo_mes_num]["Valor"].sum()
     v_ant = df_cd_base[df_cd_base["Mês_Num"] == (ultimo_mes_num - 1)]["Valor"].sum()
     if v_ant > 0:
         var_pct = ((v_ult - v_ant) / v_ant) * 100
         nome_ant = MESES[ultimo_mes_num - 2]
-        var_texto = f"{var_pct:+.1f}% vs. {nome_ant}"
+        var_texto = f"Total: {var_pct:+.1f}% vs. {nome_ant}"
+
+# Novo cálculo: Gastos Extras no Último Mês Selecionado vs. Mês Anterior
+df_ext_base = df_cd_base[df_cd_base["Categoria"] == "Custos Extras / Ofensores"]
+ext_ult_mes = df_ext_base[df_ext_base["Mês_Num"] == ultimo_mes_num]["Valor"].sum()
+var_ext_texto = "Primeiro mês da base"
+
+if ultimo_mes_num > 1:
+    ext_ant_mes = df_ext_base[df_ext_base["Mês_Num"] == (ultimo_mes_num - 1)]["Valor"].sum()
+    if ext_ant_mes > 0:
+        var_ext_pct = ((ext_ult_mes - ext_ant_mes) / ext_ant_mes) * 100
+        nome_ant = MESES[ultimo_mes_num - 2]
+        var_ext_texto = f"{var_ext_pct:+.1f}% vs. {nome_ant}"
 
 custo_ociosidade_total = 0.0
 if not df_ocupacao.empty:
@@ -331,13 +344,15 @@ if not df_ocupacao.empty:
             piv_oc["Ociosa"] = (piv_oc["Contratada"] - piv_oc["Utilizada"]).clip(lower=0)
             custo_ociosidade_total = (piv_oc["Ociosa"] * piv_oc["Custo_Unit"]).sum()
 
-c1, c2, c3, c4 = st.columns(4)
+c1, c2, c3, c4, c5 = st.columns(5)
 c1.metric("💰 Custo Total Acumulado", formatar_brl(total_geral))
-c2.metric("📅 Média Mensal" if qtd_meses > 1 else f"📅 Total ({meses_sel[0]})", formatar_brl(media_mensal), var_texto, delta_color="inverse")
-c3.metric("⚠️ Custos Extras / Ofensores", formatar_brl(total_extras), f"{pct_extras:.1f}% do total", delta_color="inverse")
-c4.metric("📉 Custo de Ociosidade (Fixo)", formatar_brl(custo_ociosidade_total), "Posições mínimas não usadas", delta_color="off")
+c2.metric("📅 Média Mensal" if qtd_meses > 1 else f"📅 Total ({nome_ult_mes})", formatar_brl(media_mensal), var_texto, delta_color="inverse")
+c3.metric("⚠️ Extras Acumulados", formatar_brl(total_extras), f"{pct_extras:.1f}% do total", delta_color="inverse")
+c4.metric(f"🔥 Extras ({nome_ult_mes})", formatar_brl(ext_ult_mes), var_ext_texto, delta_color="inverse")
+c5.metric("📉 Ociosidade (Fixo)", formatar_brl(custo_ociosidade_total), "Posições não usadas", delta_color="off")
 
 st.markdown("<br>", unsafe_allow_html=True)
+
 tab1, tab2, tab3, tab4 = st.tabs([
     "📈 Evolução & Participação",
     "🔥 Raio-X de Ofensores (Extras)",

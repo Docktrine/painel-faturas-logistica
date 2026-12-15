@@ -353,15 +353,93 @@ c5.metric("📉 Ociosidade (Fixo)", formatar_brl(custo_ociosidade_total), "Posi�
 
 st.markdown("<br>", unsafe_allow_html=True)
 
-tab1, tab2, tab3, tab4, tab5 = st.tabs([
+tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs([
+    "📋 Resumo Executivo",
     "📈 Evolução & Participação",
     "🔥 Raio-X de Ofensores (Extras)",
     "📦 Ocupação vs. Ociosidade",
     "💡 Eficiência & Mapa de Calor",
     "📑 Matriz Detalhada"
 ])
-
 with tab1:
+    st.subheader(f"Parecer Técnico Consolidado — {nome_ult_mes} / Período Selecionado")
+
+    cd_maior_gasto = df_filt.groupby("CD")["Valor"].sum().idxmax()
+    val_maior_cd = df_filt.groupby("CD")["Valor"].sum().max()
+    pct_maior_cd = (val_maior_cd / total_geral * 100) if total_geral > 0 else 0
+
+    df_ext_filt = df_filt[df_filt["Categoria"] == "Custos Extras / Ofensores"]
+    top3_ofensores = (
+        df_ext_filt.groupby(["Rubrica", "CD"], as_index=False)["Valor"]
+        .sum()
+        .sort_values("Valor", ascending=False)
+        .head(3)
+    )
+
+    col_res1, col_res2 = st.columns(2)
+
+    with col_res1:
+        st.markdown("### 1. Comportamento Financeiro & Economia")
+        if ultimo_mes_num > 1:
+            nome_ant = MESES[ultimo_mes_num - 2]
+            diff_total = v_ult - v_ant
+            diff_extras = ext_ult_mes - ext_ant_mes
+
+            if diff_total < 0:
+                st.success(
+                    f"**Redução de Custo Total:** Em **{nome_ult_mes}**, houve uma economia líquida de "
+                    f"**{formatar_brl(abs(diff_total))}** ({abs(var_pct):.1f}%) frente a {nome_ant}."
+                )
+            else:
+                st.warning(
+                    f"**Aumento de Custo Total:** Em **{nome_ult_mes}**, o faturamento consolidado subiu "
+                    f"**{formatar_brl(diff_total)}** ({var_pct:+.1f}%) frente a {nome_ant}, impulsionado pela variação de volume/armazenagem base."
+                )
+
+            if diff_extras < 0:
+                st.info(
+                    f"**Eficiência Operacional (Extras):** Houve uma **economia direta de {formatar_brl(abs(diff_extras))}** "
+                    f"em despesas extras/multas em {nome_ult_mes} comparado a {nome_ant} ({var_ext_texto})."
+                )
+            elif diff_extras > 0:
+                st.error(
+                    f"**Alerta de Desvios (Extras):** Os gastos com ocorrências extras aumentaram "
+                    f"**{formatar_brl(diff_extras)}** em {nome_ult_mes} frente a {nome_ant} ({var_ext_texto})."
+                )
+        else:
+            st.info("Selecione a partir de Fevereiro para habilitar o comparativo de economia mês contra mês.")
+
+        st.markdown(
+            f"- **Concentração Orçamentária:** O operador **{cd_maior_gasto}** representa **{pct_maior_cd:.1f}%** "
+            f"({formatar_brl(val_maior_cd)}) de todo o custo no período filtrado.\n"
+            f"- **Índice de Previsibilidade:** **{(100 - pct_extras):.1f}%** do orçamento foi composto por custos base/armazenagem "
+            f"e **{pct_extras:.1f}%** por despesas variáveis/extras."
+        )
+
+    with col_res2:
+        st.markdown("### 2. Principais Ofensores & Oportunidades")
+        if not top3_ofensores.empty:
+            st.markdown("**Top 3 Maiores Ofensores de Custo no Período:**")
+            for idx_of, row_of in top3_ofensores.iterrows():
+                pct_of = (row_of["Valor"] / total_extras * 100) if total_extras > 0 else 0
+                st.markdown(
+                    f"- **{row_of['Rubrica']}** ({row_of['CD']}): **{formatar_brl(row_of['Valor'])}** "
+                    f"({pct_of:.1f}% dos extras)"
+                )
+        else:
+            st.success("Nenhuma despesa extra/ofensor registrada no filtro atual.")
+
+        st.markdown("---")
+        st.markdown("**Diagnóstico de Capacidade Contratada:**")
+        if custo_ociosidade_total > 0:
+            st.warning(
+                f"Foram identificados **{formatar_brl(custo_ociosidade_total)}** pagos em posições mínimas fixas não utilizadas. "
+                f"Recomenda-se avaliar a revisão do piso contratado ou remanejamento de estoque para otimizar o custo unitário por palete."
+            )
+        else:
+            st.success("Sem desperdício financeiro identificado em contratos de mínimo fixo no período filtrado.")
+
+with tab2:
     g1, g2 = st.columns([2, 1])
     with g1:
         df_evol = (
@@ -409,7 +487,7 @@ with tab1:
         )
         st.plotly_chart(fig_rosca, use_container_width=True)
 
-with tab2:
+with tab3:
     st.subheader("Ranking dos Maiores Ofensores de Custo (Despesas Extras e Variáveis)")
     df_ext = df_filt[df_filt["Categoria"] == "Custos Extras / Ofensores"]
 
@@ -470,7 +548,7 @@ with tab2:
             )
             st.plotly_chart(fig_ext_area, use_container_width=True)
 
-with tab3:
+with tab4:
     st.subheader("Capacidade Contratada vs. Posições Utilizadas")
     df_oc_filt = df_ocupacao[
         (df_ocupacao["CD"].isin(cds_sel))
@@ -535,7 +613,7 @@ with tab3:
                     st.markdown("<br>", unsafe_allow_html=True)
                     st.success("\n".join(linhas_texto))
 
-with tab5:
+with tab6:
     st.subheader("Detalhamento Completo por Operador e Rubrica")
     piv = df_filt.pivot_table(
         index=["CD", "Categoria", "Rubrica"],
@@ -557,7 +635,7 @@ with tab5:
         file_name="custos_logisticos_consolidado.csv",
         mime="text/csv",
     )
-with tab4:
+with tab5:
     st.subheader("Análise de Eficiência Contratual, Fixo vs. Variável e Sazonalidade")
 
     col_ef1, col_ef2 = st.columns(2)

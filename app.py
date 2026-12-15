@@ -101,12 +101,16 @@ def limpar_valor(val):
 
 def formatar_brl(valor):
     return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-@st.cache_data
+import csv
+
+
 def processar_arquivo_faturas(file_bytes, file_name):
     if file_name.endswith(".csv"):
-        df_raw = pd.read_csv(io.BytesIO(file_bytes), header=None)
+        texto = file_bytes.decode("utf-8-sig", errors="replace")
+        linhas = list(csv.reader(io.StringIO(texto)))
     else:
         df_raw = pd.read_excel(io.BytesIO(file_bytes), header=None)
+        linhas = df_raw.fillna("").values.tolist()
 
     registros_custos = []
     registros_ocupacao = []
@@ -114,17 +118,19 @@ def processar_arquivo_faturas(file_bytes, file_name):
     bloco_atual = None
     modo_quinzenal = False
 
-    for idx, row in df_raw.iterrows():
-        col0 = str(row[0]).strip() if pd.notna(row[0]) else ""
-        col1 = str(row[1]).strip() if pd.notna(row[1]) else ""
+    for idx, row in enumerate(linhas):
+        col0 = str(row[0]).strip() if len(row) > 0 and pd.notna(row[0]) else ""
+        col1 = str(row[1]).strip() if len(row) > 1 and pd.notna(row[1]) else ""
 
         if "Acompanhamento Faturas Friozem Sapucaia" in col0:
             bloco_atual = "Friozem Sapucaia"
             modo_quinzenal = False
             continue
         elif "Acompanhamento Faturas Friozem Colombo" in col0:
-            prox_linha = df_raw.iloc[idx + 1] if idx + 1 < len(df_raw) else pd.Series()
-            if pd.isna(prox_linha.get(2)) and pd.notna(prox_linha.get(1)):
+            prox_linha = linhas[idx + 1] if idx + 1 < len(linhas) else []
+            col2_prox = str(prox_linha[2]).strip() if len(prox_linha) > 2 else ""
+            col1_prox = str(prox_linha[1]).strip() if len(prox_linha) > 1 else ""
+            if col2_prox == "" and col1_prox != "":
                 bloco_atual = "Brasfrigo"
                 modo_quinzenal = True
             else:
@@ -155,6 +161,9 @@ def processar_arquivo_faturas(file_bytes, file_name):
         ] or col1 == "1º":
             continue
 
+        def pegar_celula(indice):
+            return row[indice] if indice < len(row) else 0
+
         if "Posições Contratadas" in col0 or "Posições Utilizadas" in col0:
             tipo_ocup = "Contratada" if "Contratadas" in col0 else "Utilizada"
             estrutura = "Porta-Paletes" if "Porta Paletes" in col0 else "Drive-in"
@@ -170,7 +179,7 @@ def processar_arquivo_faturas(file_bytes, file_name):
 
             for m_idx, mes in enumerate(MESES):
                 c_idx = 1 + (m_idx * 2) if modo_quinzenal else 1 + m_idx
-                val = limpar_valor(row.get(c_idx))
+                val = limpar_valor(pegar_celula(c_idx))
                 if val > 0:
                     registros_ocupacao.append({
                         "CD": bloco_atual,
@@ -207,9 +216,9 @@ def processar_arquivo_faturas(file_bytes, file_name):
 
         for m_idx, mes in enumerate(MESES):
             if modo_quinzenal:
-                val_mes = limpar_valor(row.get(1 + (m_idx * 2))) + limpar_valor(row.get(2 + (m_idx * 2)))
+                val_mes = limpar_valor(pegar_celula(1 + (m_idx * 2))) + limpar_valor(pegar_celula(2 + (m_idx * 2)))
             else:
-                val_mes = limpar_valor(row.get(1 + m_idx))
+                val_mes = limpar_valor(pegar_celula(1 + m_idx))
 
             if val_mes > 0:
                 registros_custos.append({

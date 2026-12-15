@@ -54,21 +54,42 @@ if "autenticado" not in st.session_state:
     st.session_state.autenticado = False
 
 if not st.session_state.autenticado:
-    _, col_c, _ = st.columns([1, 1.2, 1])
+    st.markdown("<br><br>", unsafe_allow_html=True)
+    _, col_c, _ = st.columns([1, 1.3, 1])
     with col_c:
-        try:
-            st.image("logo_grano.jpg", width=180)
-        except Exception:
-            pass
-        st.markdown("## 🔒 Painel Executivo — Acesso Restrito")
-        st.info("Insira a senha gerencial para acessar os indicadores de faturas.")
-        senha_digitada = st.text_input("Senha", type="password")
-        if st.button("Entrar", use_container_width=True):
-            if senha_digitada == senha_correta:
-                st.session_state.autenticado = True
-                st.rerun()
-            else:
-                st.error("Senha incorreta.")
+        with st.container(border=True):
+            c_img1, c_img2, c_img3 = st.columns([1, 1.2, 1])
+            with c_img2:
+                try:
+                    st.image("logo_grano.jpg", use_container_width=True)
+                except Exception:
+                    pass
+
+            st.markdown(
+                "<h2 style='text-align: center; margin-bottom: 4px;'>🔒 Painel Executivo</h2>"
+                "<p style='text-align: center; color: #64748B; font-size: 14px; margin-bottom: 20px;'>"
+                "Custos Logísticos & Indicadores de Faturas</p>",
+                unsafe_allow_html=True,
+            )
+
+            with st.form("form_login"):
+                senha_digitada = st.text_input(
+                    "Senha gerencial",
+                    type="password",
+                    placeholder="Digite a senha de acesso...",
+                )
+                submit_login = st.form_submit_button(
+                    "Entrar no Painel",
+                    type="primary",
+                    use_container_width=True,
+                )
+
+                if submit_login:
+                    if senha_digitada == senha_correta:
+                        st.session_state.autenticado = True
+                        st.rerun()
+                    else:
+                        st.error("Senha incorreta. Tente novamente.")
     st.stop()
 
 MESES = [

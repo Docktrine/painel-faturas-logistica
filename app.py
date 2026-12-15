@@ -438,6 +438,61 @@ with tab1:
             )
         else:
             st.success("Sem desperdício financeiro identificado em contratos de mínimo fixo no período filtrado.")
+    st.divider()
+
+    col_sim, col_pico = st.columns([1.1, 1.3])
+
+    with col_sim:
+        st.markdown("### 3. Simulador de Economia (Plano de Ação)")
+        if total_extras > 0:
+            meta_reducao = st.slider(
+                "Simular meta de redução nos Custos Extras / Ofensores (%):",
+                min_value=5,
+                max_value=100,
+                value=30,
+                step=5,
+            )
+            economia_projetada = total_extras * (meta_reducao / 100)
+            impacto_orcamento = (economia_projetada / total_geral * 100) if total_geral > 0 else 0
+
+            st.success(
+                f"🎯 **Economia Projetada:** **{formatar_brl(economia_projetada)}** no período "
+                f"(redução de **{impacto_orcamento:.1f}%** no orçamento logístico total)."
+            )
+        else:
+            st.info("Sem custos extras no período filtrado para simular redução.")
+
+    with col_pico:
+        st.markdown(f"### 4. Radar de Picos Anormais ({nome_ult_mes})")
+        if ultimo_mes_num > 1:
+            df_hist_ant = df_cd_base[df_cd_base["Mês_Num"] < ultimo_mes_num]
+            df_mes_atual = df_cd_base[df_cd_base["Mês_Num"] == ultimo_mes_num]
+
+            if not df_hist_ant.empty and not df_mes_atual.empty:
+                media_hist = df_hist_ant.groupby(["CD", "Rubrica"], as_index=False)["Valor"].mean()
+                media_hist.rename(columns={"Valor": "Média_Anterior"}, inplace=True)
+
+                atual_grp = df_mes_atual.groupby(["CD", "Rubrica"], as_index=False)["Valor"].sum()
+                atual_grp.rename(columns={"Valor": "Valor_Atual"}, inplace=True)
+
+                df_picos = pd.merge(atual_grp, media_hist, on=["CD", "Rubrica"])
+                df_picos = df_picos[df_picos["Média_Anterior"] > 1000]
+                df_picos["Desvio_Pct"] = ((df_picos["Valor_Atual"] - df_picos["Média_Anterior"]) / df_picos["Média_Anterior"]) * 100
+                df_picos = df_picos[df_picos["Desvio_Pct"] >= 20].sort_values("Desvio_Pct", ascending=False).head(5)
+
+                if not df_picos.empty:
+                    df_picos_exib = pd.DataFrame({
+                        "CD": df_picos["CD"],
+                        "Rubrica": df_picos["Rubrica"],
+                        "Média Ant.": df_picos["Média_Anterior"].apply(formatar_brl),
+                        nome_ult_mes: df_picos["Valor_Atual"].apply(formatar_brl),
+                        "Alta (%)": df_picos["Desvio_Pct"].apply(lambda x: f"+{x:.0f}%"),
+                    })
+                    st.dataframe(df_picos_exib, use_container_width=True, hide_index=True)
+                else:
+                    st.success(f"Nenhuma rubrica apresentou salto anormal (+20%) em {nome_ult_mes} frente à média histórica.")
+        else:
+            st.info("Selecione a partir de Fevereiro para ativar o radar de desvios.")
 
 with tab2:
     g1, g2 = st.columns([2, 1])
@@ -704,7 +759,32 @@ with tab5:
                 legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, title=""),
             )
             st.plotly_chart(fig_unit, use_container_width=True)
-
+            df_rank_ef = (
+                df_unit.groupby("CD", as_index=False)["Custo_Por_Palete"]
+                .mean()
+                .sort_values("Custo_Por_Palete", ascending=True)
+            )
+            fig_rank_ef = px.bar(
+                df_rank_ef,
+                x="Custo_Por_Palete",
+                y="CD",
+                orientation="h",
+                title="Ranking de Eficiência: Custo Médio Real por Palete (R$/Palete)",
+                text=df_rank_ef["Custo_Por_Palete"].apply(formatar_brl),
+                color="CD",
+                color_discrete_map=CORES_CDS,
+            )
+            fig_rank_ef.update_traces(textposition="outside", cliponaxis=False)
+            fig_rank_ef.update_layout(
+                height=320,
+                plot_bgcolor="white",
+                paper_bgcolor="white",
+                showlegend=False,
+                margin=dict(r=80),
+                xaxis=dict(title="Média R$ por Palete Armazenado", gridcolor="#F1F5F9"),
+                yaxis=dict(title=""),
+            )
+            st.plotly_chart(fig_rank_ef, use_container_width=True)
     st.divider()
 
     st.subheader("Mapa de Calor: Concentração de Gastos por Rubrica e Mês")

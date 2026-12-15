@@ -113,7 +113,6 @@ def processar_arquivo_faturas(file_bytes, file_name):
 
     bloco_atual = None
     modo_quinzenal = False
-    lendo_custos = False
 
     for idx, row in df_raw.iterrows():
         col0 = str(row[0]).strip() if pd.notna(row[0]) else ""
@@ -122,7 +121,6 @@ def processar_arquivo_faturas(file_bytes, file_name):
         if "Acompanhamento Faturas Friozem Sapucaia" in col0:
             bloco_atual = "Friozem Sapucaia"
             modo_quinzenal = False
-            lendo_custos = False
             continue
         elif "Acompanhamento Faturas Friozem Colombo" in col0:
             prox_linha = df_raw.iloc[idx + 1] if idx + 1 < len(df_raw) else pd.Series()
@@ -132,18 +130,13 @@ def processar_arquivo_faturas(file_bytes, file_name):
             else:
                 bloco_atual = "Friozem Colombo"
                 modo_quinzenal = False
-            lendo_custos = False
             continue
         elif "POSIÇÕES CONTRATADAS 3000" in col0:
             bloco_atual = "Friosul"
             modo_quinzenal = False
-            lendo_custos = True
-        elif "Serbom" in col0:
+        elif col0.startswith("Serbom"):
             bloco_atual = "Serbom"
-            prox_linha = df_raw.iloc[idx + 1] if idx + 1 < len(df_raw) else pd.Series()
-            segunda_linha = df_raw.iloc[idx + 2] if idx + 2 < len(df_raw) else pd.Series()
-            modo_quinzenal = (str(prox_linha.get(1)).strip() == "1º") or (str(segunda_linha.get(1)).strip() == "1º")
-            lendo_custos = False
+            modo_quinzenal = True
             continue
         elif "Custo por posição conforme contrato" in col0:
             bloco_atual = None
@@ -152,18 +145,27 @@ def processar_arquivo_faturas(file_bytes, file_name):
         if not bloco_atual:
             continue
 
-        if col0 == "Descrição":
-            lendo_custos = True
+        if col0 in [
+            "",
+            "Ocupação Armazenagem",
+            "Descrição",
+            "Total",
+            "Capacidade Contratada Não Utilizada - (Ociosidade)",
+            "Custo Capacidade Ociosa",
+        ] or col1 == "1º":
             continue
 
-        if not lendo_custos and ("Posições Contratadas" in col0 or "Posições Utilizadas" in col0):
+        if "Posições Contratadas" in col0 or "Posições Utilizadas" in col0:
             tipo_ocup = "Contratada" if "Contratadas" in col0 else "Utilizada"
             estrutura = "Porta-Paletes" if "Porta Paletes" in col0 else "Drive-in"
-            custo_unit = (
-                128.00 if estrutura == "Porta-Paletes"
-                else (77.45 if bloco_atual == "Friozem Sapucaia"
-                      else (75.02 if bloco_atual == "Brasfrigo" else 68.33))
-            )
+            if estrutura == "Porta-Paletes":
+                custo_unit = 128.00
+            elif bloco_atual == "Friozem Sapucaia":
+                custo_unit = 77.45
+            elif bloco_atual == "Brasfrigo":
+                custo_unit = 75.02
+            else:
+                custo_unit = 68.33
             contrato_fixo = "Não há posições fixas" not in col0
 
             for m_idx, mes in enumerate(MESES):
@@ -182,41 +184,42 @@ def processar_arquivo_faturas(file_bytes, file_name):
                     })
             continue
 
-        if col0 and col0 not in [
-            "Total", "Ocupação Armazenagem",
-            "Capacidade Contratada Não Utilizada - (Ociosidade)", "Custo Capacidade Ociosa"
-        ]:
-            if col1 == "1º":
-                lendo_custos = True
-                continue
+        palavras_extras = [
+            "EXTRA",
+            "FORA DO HORÁRIO",
+            "EXCEDENTE",
+            "REPALETIZA",
+            "DESCARTE",
+            "ETIQUETAGEM",
+            "TOMADAS",
+            "STRECH",
+            "STRETCH",
+            "PICKING",
+            "SEPARAÇÃO",
+            "RECUPERAÇÃO",
+            "CONGELAMENTO",
+        ]
+        categoria = (
+            "Custos Extras / Ofensores"
+            if any(p in col0.upper() for p in palavras_extras)
+            else "Armazenagem / Fixo / Impostos"
+        )
 
-            lendo_custos = True
-            palavras_extras = [
-                "EXTRA", "FORA DO HORÁRIO", "EXCEDENTE", "REPALETIZA",
-                "DESCARTE", "ETIQUETAGEM", "TOMADAS", "STRECH", "STRETCH",
-                "PICKING", "SEPARAÇÃO", "RECUPERAÇÃO", "CONGELAMENTO"
-            ]
-            categoria = (
-                "Custos Extras / Ofensores"
-                if any(p in col0.upper() for p in palavras_extras)
-                else "Armazenagem / Fixo / Impostos"
-            )
+        for m_idx, mes in enumerate(MESES):
+            if modo_quinzenal:
+                val_mes = limpar_valor(row.get(1 + (m_idx * 2))) + limpar_valor(row.get(2 + (m_idx * 2)))
+            else:
+                val_mes = limpar_valor(row.get(1 + m_idx))
 
-            for m_idx, mes in enumerate(MESES):
-                if modo_quinzenal:
-                    val_mes = limpar_valor(row.get(1 + (m_idx * 2))) + limpar_valor(row.get(2 + (m_idx * 2)))
-                else:
-                    val_mes = limpar_valor(row.get(1 + m_idx))
-
-                if val_mes > 0:
-                    registros_custos.append({
-                        "CD": bloco_atual,
-                        "Rubrica": col0,
-                        "Categoria": categoria,
-                        "Mês_Num": m_idx + 1,
-                        "Mês": mes,
-                        "Valor": val_mes,
-                    })
+            if val_mes > 0:
+                registros_custos.append({
+                    "CD": bloco_atual,
+                    "Rubrica": col0,
+                    "Categoria": categoria,
+                    "Mês_Num": m_idx + 1,
+                    "Mês": mes,
+                    "Valor": val_mes,
+                })
 
     return pd.DataFrame(registros_custos), pd.DataFrame(registros_ocupacao)
 

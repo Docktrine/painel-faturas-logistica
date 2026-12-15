@@ -122,7 +122,6 @@ def limpar_valor(val):
 
 def formatar_brl(valor):
     return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
-import csv
 
 import csv
 
@@ -332,7 +331,7 @@ if ultimo_mes_num > 1:
     if v_ant > 0:
         var_pct = ((v_ult - v_ant) / v_ant) * 100
         nome_ant = MESES[ultimo_mes_num - 2]
-        var_texto = f"Total: {var_pct:+.1f}% vs. {nome_ant}"
+        var_texto = f"{var_pct:+.1f}% vs. {nome_ant} (Total)"
 
 # Novo cálculo: Gastos Extras no Último Mês Selecionado vs. Mês Anterior
 df_ext_base = df_cd_base[df_cd_base["Categoria"] == "Custos Extras / Ofensores"]
@@ -368,7 +367,7 @@ if not df_ocupacao.empty:
 c1, c2, c3, c4, c5 = st.columns(5)
 c1.metric("💰 Custo Total Acumulado", formatar_brl(total_geral))
 c2.metric("📅 Média Mensal" if qtd_meses > 1 else f"📅 Total ({nome_ult_mes})", formatar_brl(media_mensal), var_texto, delta_color="inverse")
-c3.metric("⚠️ Extras Acumulados", formatar_brl(total_extras), f"{pct_extras:.1f}% do total", delta_color="inverse")
+c3.metric("⚠️ Extras Acumulados", formatar_brl(total_extras), f"{pct_extras:.1f}% do total", delta_color="off")
 c4.metric(f"🔥 Extras ({nome_ult_mes})", formatar_brl(ext_ult_mes), var_ext_texto, delta_color="inverse")
 c5.metric("📉 Ociosidade (Fixo)", formatar_brl(custo_ociosidade_total), "Posições não usadas", delta_color="off")
 

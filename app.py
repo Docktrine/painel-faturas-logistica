@@ -103,132 +103,156 @@ def formatar_brl(valor):
     return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 import csv
 
+import csv
 
 def processar_arquivo_faturas(file_bytes, file_name):
-    if file_name.endswith(".csv"):
+    abas_linhas = []
+    if file_name.lower().endswith(".csv"):
         texto = file_bytes.decode("utf-8-sig", errors="replace")
-        linhas = list(csv.reader(io.StringIO(texto)))
+        separador = ";" if texto.count(";") > texto.count(",") else ","
+        abas_linhas.append(("CSV", list(csv.reader(io.StringIO(texto), delimiter=separador))))
     else:
-        df_raw = pd.read_excel(io.BytesIO(file_bytes), header=None)
-        linhas = df_raw.fillna("").values.tolist()
+        excel_file = pd.ExcelFile(io.BytesIO(file_bytes))
+        for nome_aba in excel_file.sheet_names:
+            df_aba = pd.read_excel(excel_file, sheet_name=nome_aba, header=None)
+            abas_linhas.append((nome_aba, df_aba.fillna("").values.tolist()))
 
     registros_custos = []
     registros_ocupacao = []
 
-    bloco_atual = None
-    modo_quinzenal = False
+    for nome_aba, linhas in abas_linhas:
+        bloco_atual = None
+        modo_quinzenal = False
+        aba_upper = nome_aba.upper()
 
-    for idx, row in enumerate(linhas):
-        col0 = str(row[0]).strip() if len(row) > 0 and pd.notna(row[0]) else ""
-        col1 = str(row[1]).strip() if len(row) > 1 and pd.notna(row[1]) else ""
-
-        if "Acompanhamento Faturas Friozem Sapucaia" in col0:
+        if "SAPUCAIA" in aba_upper:
             bloco_atual = "Friozem Sapucaia"
-            modo_quinzenal = False
-            continue
-        elif "Acompanhamento Faturas Friozem Colombo" in col0:
-            prox_linha = linhas[idx + 1] if idx + 1 < len(linhas) else []
-            col2_prox = str(prox_linha[2]).strip() if len(prox_linha) > 2 else ""
-            col1_prox = str(prox_linha[1]).strip() if len(prox_linha) > 1 else ""
-            if col2_prox == "" and col1_prox != "":
-                bloco_atual = "Brasfrigo"
-                modo_quinzenal = True
-            else:
-                bloco_atual = "Friozem Colombo"
-                modo_quinzenal = False
-            continue
-        elif "POSIÇÕES CONTRATADAS 3000" in col0:
+        elif "COLOMBO" in aba_upper:
+            bloco_atual = "Friozem Colombo"
+        elif "BRASFRIGO" in aba_upper:
+            bloco_atual = "Brasfrigo"
+            modo_quinzenal = True
+        elif "FRIOSUL" in aba_upper:
             bloco_atual = "Friosul"
-            modo_quinzenal = False
-        elif col0.startswith("Serbom"):
+        elif "SERBOM" in aba_upper:
             bloco_atual = "Serbom"
             modo_quinzenal = True
-            continue
-        elif "Custo por posição conforme contrato" in col0:
-            bloco_atual = None
-            break
 
-        if not bloco_atual:
-            continue
+        for idx, row in enumerate(linhas):
+            col0 = str(row[0]).strip() if len(row) > 0 and pd.notna(row[0]) else ""
+            col1 = str(row[1]).strip() if len(row) > 1 and pd.notna(row[1]) else ""
 
-        if col0 in [
-            "",
-            "Ocupação Armazenagem",
-            "Descrição",
-            "Total",
-            "Capacidade Contratada Não Utilizada - (Ociosidade)",
-            "Custo Capacidade Ociosa",
-        ] or col1 == "1º":
-            continue
+            if "Acompanhamento Faturas Friozem Sapucaia" in col0:
+                bloco_atual = "Friozem Sapucaia"
+                modo_quinzenal = False
+                continue
+            elif "Acompanhamento Faturas Friozem Colombo" in col0:
+                prox_linha = linhas[idx + 1] if idx + 1 < len(linhas) else []
+                col2_prox = str(prox_linha[2]).strip() if len(prox_linha) > 2 else ""
+                col1_prox = str(prox_linha[1]).strip() if len(prox_linha) > 1 else ""
+                if col2_prox == "" and col1_prox != "":
+                    bloco_atual = "Brasfrigo"
+                    modo_quinzenal = True
+                else:
+                    bloco_atual = "Friozem Colombo"
+                    modo_quinzenal = False
+                continue
+            elif "POSIÇÕES CONTRATADAS 3000" in col0:
+                bloco_atual = "Friosul"
+                modo_quinzenal = False
+            elif col0.startswith("Serbom"):
+                bloco_atual = "Serbom"
+                modo_quinzenal = True
+                continue
+            elif "Custo por posição conforme contrato" in col0:
+                bloco_atual = None
+                break
 
-        def pegar_celula(indice):
-            return row[indice] if indice < len(row) else 0
+            if not bloco_atual:
+                continue
 
-        if "Posições Contratadas" in col0 or "Posições Utilizadas" in col0:
-            tipo_ocup = "Contratada" if "Contratadas" in col0 else "Utilizada"
-            estrutura = "Porta-Paletes" if "Porta Paletes" in col0 else "Drive-in"
-            if estrutura == "Porta-Paletes":
-                custo_unit = 128.00
-            elif bloco_atual == "Friozem Sapucaia":
-                custo_unit = 77.45
-            elif bloco_atual == "Brasfrigo":
-                custo_unit = 75.02
-            else:
-                custo_unit = 68.33
-            contrato_fixo = "Não há posições fixas" not in col0
+            if col1 == "1º":
+                modo_quinzenal = True
+                continue
+
+            if col0 in [
+                "",
+                "Ocupação Armazenagem",
+                "Descrição",
+                "Total",
+                "Capacidade Contratada Não Utilizada - (Ociosidade)",
+                "Custo Capacidade Ociosa",
+            ]:
+                continue
+
+            def pegar_celula(indice):
+                return row[indice] if indice < len(row) else 0
+
+            if "Posições Contratadas" in col0 or "Posições Utilizadas" in col0:
+                tipo_ocup = "Contratada" if "Contratadas" in col0 else "Utilizada"
+                estrutura = "Porta-Paletes" if "Porta Paletes" in col0 else "Drive-in"
+                if estrutura == "Porta-Paletes":
+                    custo_unit = 128.00
+                elif bloco_atual == "Friozem Sapucaia":
+                    custo_unit = 77.45
+                elif bloco_atual == "Brasfrigo":
+                    custo_unit = 75.02
+                else:
+                    custo_unit = 68.33
+                contrato_fixo = "Não há posições fixas" not in col0
+
+                for m_idx, mes in enumerate(MESES):
+                    c_idx = 1 + (m_idx * 2) if modo_quinzenal else 1 + m_idx
+                    val = limpar_valor(pegar_celula(c_idx))
+                    if val > 0:
+                        registros_ocupacao.append({
+                            "CD": bloco_atual,
+                            "Estrutura": estrutura,
+                            "Tipo": tipo_ocup,
+                            "Contrato_Fixo": contrato_fixo,
+                            "Custo_Unit": custo_unit,
+                            "Mês_Num": m_idx + 1,
+                            "Mês": mes,
+                            "Posições": val,
+                        })
+                continue
+
+            palavras_extras = [
+                "EXTRA",
+                "FORA DO HORÁRIO",
+                "EXCEDENTE",
+                "REPALETIZA",
+                "DESCARTE",
+                "ETIQUETAGEM",
+                "TOMADAS",
+                "STRECH",
+                "STRETCH",
+                "PICKING",
+                "SEPARAÇÃO",
+                "RECUPERAÇÃO",
+                "CONGELAMENTO",
+            ]
+            categoria = (
+                "Custos Extras / Ofensores"
+                if any(p in col0.upper() for p in palavras_extras)
+                else "Armazenagem / Fixo / Impostos"
+            )
 
             for m_idx, mes in enumerate(MESES):
-                c_idx = 1 + (m_idx * 2) if modo_quinzenal else 1 + m_idx
-                val = limpar_valor(pegar_celula(c_idx))
-                if val > 0:
-                    registros_ocupacao.append({
+                if modo_quinzenal:
+                    val_mes = limpar_valor(pegar_celula(1 + (m_idx * 2))) + limpar_valor(pegar_celula(2 + (m_idx * 2)))
+                else:
+                    val_mes = limpar_valor(pegar_celula(1 + m_idx))
+
+                if val_mes > 0:
+                    registros_custos.append({
                         "CD": bloco_atual,
-                        "Estrutura": estrutura,
-                        "Tipo": tipo_ocup,
-                        "Contrato_Fixo": contrato_fixo,
-                        "Custo_Unit": custo_unit,
+                        "Rubrica": col0,
+                        "Categoria": categoria,
                         "Mês_Num": m_idx + 1,
                         "Mês": mes,
-                        "Posições": val,
+                        "Valor": val_mes,
                     })
-            continue
-
-        palavras_extras = [
-            "EXTRA",
-            "FORA DO HORÁRIO",
-            "EXCEDENTE",
-            "REPALETIZA",
-            "DESCARTE",
-            "ETIQUETAGEM",
-            "TOMADAS",
-            "STRECH",
-            "STRETCH",
-            "PICKING",
-            "SEPARAÇÃO",
-            "RECUPERAÇÃO",
-            "CONGELAMENTO",
-        ]
-        categoria = (
-            "Custos Extras / Ofensores"
-            if any(p in col0.upper() for p in palavras_extras)
-            else "Armazenagem / Fixo / Impostos"
-        )
-
-        for m_idx, mes in enumerate(MESES):
-            if modo_quinzenal:
-                val_mes = limpar_valor(pegar_celula(1 + (m_idx * 2))) + limpar_valor(pegar_celula(2 + (m_idx * 2)))
-            else:
-                val_mes = limpar_valor(pegar_celula(1 + m_idx))
-
-            if val_mes > 0:
-                registros_custos.append({
-                    "CD": bloco_atual,
-                    "Rubrica": col0,
-                    "Categoria": categoria,
-                    "Mês_Num": m_idx + 1,
-                    "Mês": mes,
-                    "Valor": val_mes,
-                })
 
     return pd.DataFrame(registros_custos), pd.DataFrame(registros_ocupacao)
 

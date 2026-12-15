@@ -1,0 +1,507 @@
+import io
+import pandas as pd
+import plotly.express as px
+import streamlit as st
+
+st.set_page_config(
+    page_title="Painel Executivo de Custos Logísticos",
+    page_icon="📊",
+    layout="wide",
+)
+
+st.markdown(
+    """
+<style>
+    div[data-testid="stMetric"] {
+        background-color: #F8FAFC;
+        border: 1px solid #E2E8F0;
+        border-left: 5px solid #2E7D32;
+        padding: 16px 20px;
+        border-radius: 8px;
+        box-shadow: 0 1px 3px rgba(0,0,0,0.04);
+    }
+    div[data-testid="stMetricLabel"] {
+        font-size: 14px;
+        font-weight: 600;
+        color: #475569;
+    }
+    div[data-testid="stMetricValue"] {
+        font-size: 24px;
+        font-weight: 700;
+        color: #0F172A;
+    }
+    .stTabs [data-baseweb="tab-list"] {
+        gap: 12px;
+    }
+    .stTabs [data-baseweb="tab"] {
+        background-color: #F1F5F9;
+        border-radius: 6px 6px 0 0;
+        padding: 10px 20px;
+        font-weight: 600;
+    }
+    .stTabs [aria-selected="true"] {
+        background-color: #2E7D32 !important;
+        color: white !important;
+    }
+</style>
+""",
+    unsafe_allow_html=True,
+)
+
+senha_correta = st.secrets.get("SENHA_PAINEL", "1234")
+
+if "autenticado" not in st.session_state:
+    st.session_state.autenticado = False
+
+if not st.session_state.autenticado:
+    _, col_c, _ = st.columns([1, 1.2, 1])
+    with col_c:
+        try:
+            st.image("logo_grano.jpg", width=180)
+        except Exception:
+            pass
+        st.markdown("## 🔒 Painel Executivo — Acesso Restrito")
+        st.info("Insira a senha gerencial para acessar os indicadores de faturas.")
+        senha_digitada = st.text_input("Senha", type="password")
+        if st.button("Entrar", use_container_width=True):
+            if senha_digitada == senha_correta:
+                st.session_state.autenticado = True
+                st.rerun()
+            else:
+                st.error("Senha incorreta.")
+    st.stop()
+
+MESES = [
+    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
+]
+
+CORES_CDS = {
+    "Friozem Sapucaia": "#1B5E20",
+    "Friozem Colombo": "#43A047",
+    "Brasfrigo": "#0D9488",
+    "Friosul": "#2563EB",
+    "Serbom": "#64748B",
+}
+
+def limpar_valor(val):
+    if pd.isna(val) or str(val).strip() in ["", "-", "nan", "None"]:
+        return 0.0
+    if isinstance(val, (int, float)):
+        return float(val)
+    s = str(val).replace("R$", "").strip()
+    if "," in s and "." in s:
+        s = s.replace(".", "").replace(",", ".")
+    elif "," in s:
+        s = s.replace(",", ".")
+    try:
+        return float(s)
+    except Exception:
+        return 0.0
+
+def formatar_brl(valor):
+    return f"R$ {valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
+@st.cache_data
+def processar_arquivo_faturas(file_bytes, file_name):
+    if file_name.endswith(".csv"):
+        df_raw = pd.read_csv(io.BytesIO(file_bytes), header=None)
+    else:
+        df_raw = pd.read_excel(io.BytesIO(file_bytes), header=None)
+
+    registros_custos = []
+    registros_ocupacao = []
+
+    bloco_atual = None
+    modo_quinzenal = False
+    lendo_custos = False
+
+    for idx, row in df_raw.iterrows():
+        col0 = str(row[0]).strip() if pd.notna(row[0]) else ""
+        col1 = str(row[1]).strip() if pd.notna(row[1]) else ""
+
+        if "Acompanhamento Faturas Friozem Sapucaia" in col0:
+            bloco_atual = "Friozem Sapucaia"
+            modo_quinzenal = False
+            lendo_custos = False
+            continue
+        elif "Acompanhamento Faturas Friozem Colombo" in col0:
+            prox_linha = df_raw.iloc[idx + 1] if idx + 1 < len(df_raw) else pd.Series()
+            if pd.isna(prox_linha.get(2)) and pd.notna(prox_linha.get(1)):
+                bloco_atual = "Brasfrigo"
+                modo_quinzenal = True
+            else:
+                bloco_atual = "Friozem Colombo"
+                modo_quinzenal = False
+            lendo_custos = False
+            continue
+        elif "POSIÇÕES CONTRATADAS 3000" in col0:
+            bloco_atual = "Friosul"
+            modo_quinzenal = False
+            lendo_custos = True
+        elif "Serbom" in col0:
+            bloco_atual = "Serbom"
+            prox_linha = df_raw.iloc[idx + 1] if idx + 1 < len(df_raw) else pd.Series()
+            segunda_linha = df_raw.iloc[idx + 2] if idx + 2 < len(df_raw) else pd.Series()
+            modo_quinzenal = (str(prox_linha.get(1)).strip() == "1º") or (str(segunda_linha.get(1)).strip() == "1º")
+            lendo_custos = False
+            continue
+        elif "Custo por posição conforme contrato" in col0:
+            bloco_atual = None
+            break
+
+        if not bloco_atual:
+            continue
+
+        if col0 == "Descrição":
+            lendo_custos = True
+            continue
+
+        if not lendo_custos and ("Posições Contratadas" in col0 or "Posições Utilizadas" in col0):
+            tipo_ocup = "Contratada" if "Contratadas" in col0 else "Utilizada"
+            estrutura = "Porta-Paletes" if "Porta Paletes" in col0 else "Drive-in"
+            custo_unit = (
+                128.00 if estrutura == "Porta-Paletes"
+                else (77.45 if bloco_atual == "Friozem Sapucaia"
+                      else (75.02 if bloco_atual == "Brasfrigo" else 68.33))
+            )
+            contrato_fixo = "Não há posições fixas" not in col0
+
+            for m_idx, mes in enumerate(MESES):
+                c_idx = 1 + (m_idx * 2) if modo_quinzenal else 1 + m_idx
+                val = limpar_valor(row.get(c_idx))
+                if val > 0:
+                    registros_ocupacao.append({
+                        "CD": bloco_atual,
+                        "Estrutura": estrutura,
+                        "Tipo": tipo_ocup,
+                        "Contrato_Fixo": contrato_fixo,
+                        "Custo_Unit": custo_unit,
+                        "Mês_Num": m_idx + 1,
+                        "Mês": mes,
+                        "Posições": val,
+                    })
+            continue
+
+        if col0 and col0 not in [
+            "Total", "Ocupação Armazenagem",
+            "Capacidade Contratada Não Utilizada - (Ociosidade)", "Custo Capacidade Ociosa"
+        ]:
+            if col1 == "1º":
+                lendo_custos = True
+                continue
+
+            lendo_custos = True
+            palavras_extras = [
+                "EXTRA", "FORA DO HORÁRIO", "EXCEDENTE", "REPALETIZA",
+                "DESCARTE", "ETIQUETAGEM", "TOMADAS", "STRECH", "STRETCH",
+                "PICKING", "SEPARAÇÃO", "RECUPERAÇÃO", "CONGELAMENTO"
+            ]
+            categoria = (
+                "Custos Extras / Ofensores"
+                if any(p in col0.upper() for p in palavras_extras)
+                else "Armazenagem / Fixo / Impostos"
+            )
+
+            for m_idx, mes in enumerate(MESES):
+                if modo_quinzenal:
+                    val_mes = limpar_valor(row.get(1 + (m_idx * 2))) + limpar_valor(row.get(2 + (m_idx * 2)))
+                else:
+                    val_mes = limpar_valor(row.get(1 + m_idx))
+
+                if val_mes > 0:
+                    registros_custos.append({
+                        "CD": bloco_atual,
+                        "Rubrica": col0,
+                        "Categoria": categoria,
+                        "Mês_Num": m_idx + 1,
+                        "Mês": mes,
+                        "Valor": val_mes,
+                    })
+
+    return pd.DataFrame(registros_custos), pd.DataFrame(registros_ocupacao)
+
+col_logo, col_tit, col_up = st.columns([0.55, 2.05, 1.1])
+with col_logo:
+    try:
+        st.image("logo_grano.jpg", use_container_width=True)
+    except Exception:
+        st.markdown("### 🌿 GRANO")
+
+with col_tit:
+    st.title("Painel Executivo de Custos Logísticos")
+    st.caption("Análise consolidada de faturas, ofensores operacionais e ociosidade de armazenagem")
+
+with col_up:
+    arquivo = st.file_uploader("Subir planilha mensal (.csv ou .xlsx)", type=["csv", "xlsx"])
+
+if not arquivo:
+    st.info("👆 Arraste ou selecione a planilha de Acompanhamento de Faturas para gerar os indicadores.")
+    st.stop()
+
+df_custos, df_ocupacao = processar_arquivo_faturas(arquivo.getvalue(), arquivo.name)
+
+col_f1, col_f2 = st.columns([1.2, 1.8])
+with col_f1:
+    cds_disp = ["Friozem Sapucaia", "Friozem Colombo", "Brasfrigo", "Friosul", "Serbom"]
+    cds_presentes = [c for c in cds_disp if c in df_custos["CD"].unique()]
+    cds_sel = st.multiselect("Operadores Logísticos (CDs):", cds_presentes, default=cds_presentes)
+
+with col_f2:
+    meses_disp = df_custos[["Mês_Num", "Mês"]].drop_duplicates().sort_values("Mês_Num")["Mês"].tolist()
+    meses_sel = st.multiselect("Período de Análise (Meses):", meses_disp, default=meses_disp)
+
+if not cds_sel or not meses_sel:
+    st.warning("Selecione pelo menos um Operador Logístico e um Mês nos filtros acima.")
+    st.stop()
+
+df_filt = df_custos[(df_custos["CD"].isin(cds_sel)) & (df_custos["Mês"].isin(meses_sel))]
+
+total_geral = df_filt["Valor"].sum()
+total_extras = df_filt[df_filt["Categoria"] == "Custos Extras / Ofensores"]["Valor"].sum()
+pct_extras = (total_extras / total_geral * 100) if total_geral > 0 else 0
+
+qtd_meses = df_filt["Mês"].nunique()
+media_mensal = total_geral / qtd_meses if qtd_meses > 0 else 0
+
+meses_ord = sorted(df_filt["Mês_Num"].unique())
+ultimo_mes_num = meses_ord[-1]
+var_texto = "Primeiro mês da base"
+
+if ultimo_mes_num > 1:
+    df_cd_base = df_custos[df_custos["CD"].isin(cds_sel)]
+    v_ult = df_cd_base[df_cd_base["Mês_Num"] == ultimo_mes_num]["Valor"].sum()
+    v_ant = df_cd_base[df_cd_base["Mês_Num"] == (ultimo_mes_num - 1)]["Valor"].sum()
+    if v_ant > 0:
+        var_pct = ((v_ult - v_ant) / v_ant) * 100
+        nome_ant = MESES[ultimo_mes_num - 2]
+        var_texto = f"{var_pct:+.1f}% vs. {nome_ant}"
+
+custo_ociosidade_total = 0.0
+if not df_ocupacao.empty:
+    df_oc_fixo = df_ocupacao[
+        (df_ocupacao["CD"].isin(cds_sel))
+        & (df_ocupacao["Mês"].isin(meses_sel))
+        & (df_ocupacao["Contrato_Fixo"] == True)
+    ]
+    if not df_oc_fixo.empty:
+        piv_oc = df_oc_fixo.pivot_table(
+            index=["CD", "Estrutura", "Mês", "Custo_Unit"],
+            columns="Tipo",
+            values="Posições",
+            aggfunc="sum"
+        ).reset_index()
+        if "Contratada" in piv_oc.columns and "Utilizada" in piv_oc.columns:
+            piv_oc = piv_oc.dropna(subset=["Contratada", "Utilizada"])
+            piv_oc["Ociosa"] = (piv_oc["Contratada"] - piv_oc["Utilizada"]).clip(lower=0)
+            custo_ociosidade_total = (piv_oc["Ociosa"] * piv_oc["Custo_Unit"]).sum()
+
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("💰 Custo Total Acumulado", formatar_brl(total_geral))
+c2.metric("📅 Média Mensal" if qtd_meses > 1 else f"📅 Total ({meses_sel[0]})", formatar_brl(media_mensal), var_texto, delta_color="inverse")
+c3.metric("⚠️ Custos Extras / Ofensores", formatar_brl(total_extras), f"{pct_extras:.1f}% do total", delta_color="inverse")
+c4.metric("📉 Custo de Ociosidade (Fixo)", formatar_brl(custo_ociosidade_total), "Posições mínimas não usadas", delta_color="off")
+
+st.markdown("<br>", unsafe_allow_html=True)
+tab1, tab2, tab3, tab4 = st.tabs([
+    "📈 Evolução & Participação",
+    "🔥 Raio-X de Ofensores (Extras)",
+    "📦 Ocupação vs. Ociosidade",
+    "📑 Matriz Detalhada"
+])
+
+with tab1:
+    g1, g2 = st.columns([2, 1])
+    with g1:
+        df_evol = (
+            df_filt.groupby(["Mês_Num", "Mês", "CD"], as_index=False)["Valor"]
+            .sum()
+            .sort_values("Mês_Num")
+        )
+        fig_evol = px.bar(
+            df_evol,
+            x="Mês",
+            y="Valor",
+            color="CD",
+            title="Evolução Mensal de Custos por Operador (R$)",
+            text_auto=".2s",
+            barmode="stack",
+            color_discrete_map=CORES_CDS,
+        )
+        fig_evol.update_layout(
+            height=450,
+            plot_bgcolor="white",
+            paper_bgcolor="white",
+            hovermode="x unified",
+            yaxis=dict(title="Custo Total (R$)", gridcolor="#F1F5F9"),
+            xaxis=dict(title=""),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, title=""),
+        )
+        st.plotly_chart(fig_evol, use_container_width=True)
+
+    with g2:
+        df_share = df_filt.groupby("CD", as_index=False)["Valor"].sum()
+        fig_rosca = px.pie(
+            df_share,
+            names="CD",
+            values="Valor",
+            hole=0.5,
+            title="Fatia no Orçamento Total",
+            color="CD",
+            color_discrete_map=CORES_CDS,
+        )
+        fig_rosca.update_traces(textposition="inside", textinfo="percent+label")
+        fig_rosca.update_layout(
+            height=450,
+            paper_bgcolor="white",
+            showlegend=False,
+        )
+        st.plotly_chart(fig_rosca, use_container_width=True)
+
+with tab2:
+    st.subheader("Ranking dos Maiores Ofensores de Custo (Despesas Extras e Variáveis)")
+    df_ext = df_filt[df_filt["Categoria"] == "Custos Extras / Ofensores"]
+
+    if df_ext.empty:
+        st.info("Nenhuma despesa extra registrada para os filtros selecionados.")
+    else:
+        col_r1, col_r2 = st.columns([1.6, 1])
+        with col_r1:
+            df_rank = (
+                df_ext.groupby(["Rubrica", "CD"], as_index=False)["Valor"]
+                .sum()
+                .sort_values("Valor", ascending=True)
+            )
+            fig_rank = px.bar(
+                df_rank,
+                x="Valor",
+                y="Rubrica",
+                color="CD",
+                orientation="h",
+                title="Acumulado por Tipo de Ocorrência Extra (R$)",
+                text_auto=".2s",
+                color_discrete_map=CORES_CDS,
+            )
+            fig_rank.update_layout(
+                height=520,
+                plot_bgcolor="white",
+                paper_bgcolor="white",
+                xaxis=dict(title="Total Gasto (R$)", gridcolor="#F1F5F9"),
+                yaxis=dict(title=""),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, title=""),
+            )
+            st.plotly_chart(fig_rank, use_container_width=True)
+
+        with col_r2:
+            df_ext_mes = (
+                df_ext.groupby(["Mês_Num", "Mês"], as_index=False)["Valor"]
+                .sum()
+                .sort_values("Mês_Num")
+            )
+            fig_ext_area = px.area(
+                df_ext_mes,
+                x="Mês",
+                y="Valor",
+                markers=True,
+                title="Tendência Mensal de Gastos Extras",
+                color_discrete_sequence=["#DC2626"],
+            )
+            fig_ext_area.update_traces(
+                line=dict(width=3, color="#DC2626"),
+                fillcolor="rgba(220, 38, 38, 0.15)"
+            )
+            fig_ext_area.update_layout(
+                height=520,
+                plot_bgcolor="white",
+                paper_bgcolor="white",
+                xaxis=dict(title=""),
+                yaxis=dict(title="Gastos Extras (R$)", gridcolor="#F1F5F9"),
+            )
+            st.plotly_chart(fig_ext_area, use_container_width=True)
+
+with tab3:
+    st.subheader("Capacidade Contratada vs. Posições Utilizadas")
+    df_oc_filt = df_ocupacao[
+        (df_ocupacao["CD"].isin(cds_sel))
+        & (df_ocupacao["Mês"].isin(meses_sel))
+    ]
+    if df_oc_filt.empty:
+        st.info("Os operadores/meses selecionados ainda não possuem posições utilizadas preenchidas na planilha.")
+    else:
+        cols_oc = st.columns(2)
+        grupos_oc = list(df_oc_filt.groupby(["CD", "Estrutura"]))
+
+        for i, ((cd_nome, estrut), grupo) in enumerate(grupos_oc):
+            grupo_ord = grupo.sort_values("Mês_Num")
+            fig_oc = px.line(
+                grupo_ord,
+                x="Mês",
+                y="Posições",
+                color="Tipo",
+                markers=True,
+                title=f"{cd_nome} — {estrut}",
+                color_discrete_map={"Contratada": "#94A3B8", "Utilizada": "#2E7D32"},
+            )
+            fig_oc.update_traces(line=dict(width=3))
+            fig_oc.update_layout(
+                height=340,
+                plot_bgcolor="white",
+                paper_bgcolor="white",
+                xaxis=dict(title=""),
+                yaxis=dict(title="Qtd. Paletes", gridcolor="#F1F5F9"),
+            )
+            cols_oc[i % 2].plotly_chart(fig_oc, use_container_width=True)
+
+        piv_resumo = df_oc_filt.pivot_table(
+            index=["CD", "Estrutura", "Mês", "Custo_Unit", "Contrato_Fixo"],
+            columns="Tipo",
+            values="Posições",
+            aggfunc="sum"
+        ).reset_index()
+
+        if "Contratada" in piv_resumo.columns and "Utilizada" in piv_resumo.columns:
+            piv_resumo = piv_resumo.dropna(subset=["Contratada", "Utilizada"])
+            if not piv_resumo.empty:
+                piv_resumo["Sobra"] = (piv_resumo["Contratada"] - piv_resumo["Utilizada"]).clip(lower=0)
+                piv_resumo["Pct_Ociosa"] = (piv_resumo["Sobra"] / piv_resumo["Contratada"]) * 100
+
+                fixos = piv_resumo[piv_resumo["Contrato_Fixo"] == True]
+                posicoes_pagas_vazias = fixos["Sobra"].sum()
+                impacto_financeiro = (fixos["Sobra"] * fixos["Custo_Unit"]).sum()
+
+                titulo_resumo = f"**Resumo de Ociosidade ({', '.join(meses_sel) if len(meses_sel) <= 2 else 'Período Selecionado'}):**\n"
+                linhas_texto = [titulo_resumo]
+                for (cd_r, est_r), grp_r in piv_resumo.groupby(["CD", "Estrutura"]):
+                    media_oc = grp_r["Pct_Ociosa"].mean()
+                    tipo_contrato = "mínimo contratado" if grp_r["Contrato_Fixo"].iloc[0] else "capacidade de referência"
+                    linhas_texto.append(f"- **{cd_r} ({est_r}):** ~{media_oc:.1f}% abaixo do {tipo_contrato}")
+
+                linhas_texto.append(f"- **Total de Posições Ociosas Pagas (Contratos Fixos):** {posicoes_pagas_vazias:,.0f} paletes".replace(",", "."))
+                linhas_texto.append(f"- **Impacto Financeiro Estimado:** {formatar_brl(impacto_financeiro)}")
+
+                alvo_col = cols_oc[len(grupos_oc) % 2]
+                with alvo_col:
+                    st.markdown("<br>", unsafe_allow_html=True)
+                    st.success("\n".join(linhas_texto))
+
+with tab4:
+    st.subheader("Detalhamento Completo por Operador e Rubrica")
+    piv = df_filt.pivot_table(
+        index=["CD", "Categoria", "Rubrica"],
+        columns="Mês",
+        values="Valor",
+        aggfunc="sum",
+        fill_value=0,
+    )
+    cols_ord = [m for m in MESES if m in piv.columns]
+    piv = piv[cols_ord]
+    piv["Total Acumulado"] = piv.sum(axis=1)
+
+    st.dataframe(piv.style.format("R$ {:,.2f}"), use_container_width=True, height=500)
+
+    csv_export = piv.reset_index().to_csv(index=False, sep=";", decimal=",").encode("utf-8-sig")
+    st.download_button(
+        label="📥 Baixar Tabela Consolidada (.csv)",
+        data=csv_export,
+        file_name="custos_logisticos_consolidado.csv",
+        mime="text/csv",
+    )

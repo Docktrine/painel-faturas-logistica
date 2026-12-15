@@ -865,3 +865,75 @@ with tab5:
         yaxis=dict(title=""),
     )
     st.plotly_chart(fig_heat, use_container_width=True)
+st.markdown("---")
+with st.expander("📧 Gerar Resumo Executivo Automático para E-mail"):
+    meses_texto = ", ".join(df_filt["Mês"].unique())
+    qtd_cds = df_filt["CD"].nunique()
+    qtd_meses = max(1, df_filt["Mês"].nunique())
+    media_mes = total_geral / qtd_meses
+
+    df_ext_mail = df_filt[
+        df_filt["Categoria"].str.contains("Extra", case=False, na=False)
+    ]
+    soma_extras_mail = df_ext_mail["Valor"].sum()
+    pct_ext = (soma_extras_mail / total_geral * 100) if total_geral > 0 else 0
+    pct_base = 100 - pct_ext
+
+    rank_cd = (
+        df_filt.groupby("CD", as_index=False)["Valor"]
+        .sum()
+        .sort_values("Valor", ascending=False)
+    )
+    linhas_cds = "\n".join(
+        [
+            f"  - {r['CD']}: {formatar_brl(r['Valor'])} ({(r['Valor']/total_geral*100):.1f}%)"
+            for _, r in rank_cd.iterrows()
+        ]
+    )
+
+    if not df_ext_mail.empty:
+        top_3 = (
+            df_ext_mail.groupby(["Rubrica", "CD"], as_index=False)["Valor"]
+            .sum()
+            .sort_values("Valor", ascending=False)
+            .head(3)
+        )
+        linhas_ofensores = "\n".join(
+            [
+                f"  {i+1}. {r['Rubrica']} ({r['CD']}): {formatar_brl(r['Valor'])}"
+                for i, (_, r) in enumerate(top_3.iterrows())
+            ]
+        )
+    else:
+        linhas_ofensores = "  - Nenhuma despesa extra registrada no período."
+
+    texto_email = f"""Assunto: Resumo Executivo | Custos Logísticos e Armazenagem ({meses_texto})
+
+Olá, [Nome do Gestor / Diretoria],
+
+Segue o resumo executivo dos indicadores de custos logísticos referentes a {meses_texto} ({qtd_cds} CDs analisados):
+
+1. FECHAMENTO FINANCEIRO CONSOLIDADO
+- Custo Total Acumulado: {formatar_brl(total_geral)} (Média mensal: {formatar_brl(media_mes)})
+- Composição: {pct_base:.1f}% custos base e {pct_ext:.1f}% despesas extras ({formatar_brl(soma_extras_mail)})
+
+2. PARTICIPAÇÃO POR OPERADOR (CD)
+{linhas_cds}
+
+3. PRINCIPAIS OFENSORES (DESPESAS EXTRAS)
+{linhas_ofensores}
+
+4. PRÓXIMOS PASSOS E PLANO DE AÇÃO
+- [Inserir ação combinada na reunião]
+
+Atenciosamente,
+[Seu Nome] — Grano Alimentos S.A."""
+
+    st.caption("Clique no ícone de copiar no canto direito da caixa abaixo:")
+    st.code(texto_email, language="text")
+    st.download_button(
+        label="⬇️ Baixar Resumo (.txt)",
+        data=texto_email,
+        file_name="resumo_executivo_logistica.txt",
+        mime="text/plain",
+    )    

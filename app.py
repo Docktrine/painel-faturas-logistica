@@ -353,11 +353,12 @@ c5.metric("📉 Ociosidade (Fixo)", formatar_brl(custo_ociosidade_total), "Posi�
 
 st.markdown("<br>", unsafe_allow_html=True)
 
-tab1, tab2, tab3, tab4 = st.tabs([
+tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "📈 Evolução & Participação",
     "🔥 Raio-X de Ofensores (Extras)",
     "📦 Ocupação vs. Ociosidade",
-    "📑 Matriz Detalhada"
+    "📑 Matriz Detalhada",
+    "💡 Eficiência & Mapa de Calor"
 ])
 
 with tab1:
@@ -556,3 +557,102 @@ with tab4:
         file_name="custos_logisticos_consolidado.csv",
         mime="text/csv",
     )
+with tab5:
+    st.subheader("Análise de Eficiência Contratual, Fixo vs. Variável e Sazonalidade")
+
+    col_ef1, col_ef2 = st.columns(2)
+
+    with col_ef1:
+        df_fv = (
+            df_filt.groupby(["Mês_Num", "Mês", "Categoria"], as_index=False)["Valor"]
+            .sum()
+            .sort_values("Mês_Num")
+        )
+        fig_fv = px.bar(
+            df_fv,
+            x="Mês",
+            y="Valor",
+            color="Categoria",
+            title="Composição Mensal: Custo Base vs. Extras/Ofensores (R$)",
+            barmode="stack",
+            text_auto=".2s",
+            color_discrete_map={
+                "Armazenagem / Fixo / Impostos": "#2E7D32",
+                "Custos Extras / Ofensores": "#DC2626",
+            },
+        )
+        fig_fv.update_layout(
+            height=400,
+            plot_bgcolor="white",
+            paper_bgcolor="white",
+            hovermode="x unified",
+            xaxis=dict(title=""),
+            yaxis=dict(title="Valor (R$)", gridcolor="#F1F5F9"),
+            legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, title=""),
+        )
+        st.plotly_chart(fig_fv, use_container_width=True)
+
+    with col_ef2:
+        df_oc_util = df_ocupacao[
+            (df_ocupacao["CD"].isin(cds_sel))
+            & (df_ocupacao["Mês"].isin(meses_sel))
+            & (df_ocupacao["Tipo"] == "Utilizada")
+        ]
+        if df_oc_util.empty:
+            st.info("Preencha as 'Posições Utilizadas' na planilha para visualizar o Custo Real por Palete.")
+        else:
+            pos_mes = df_oc_util.groupby(["CD", "Mês_Num", "Mês"], as_index=False)["Posições"].sum()
+            custo_mes = df_filt.groupby(["CD", "Mês_Num", "Mês"], as_index=False)["Valor"].sum()
+            df_unit = pd.merge(custo_mes, pos_mes, on=["CD", "Mês_Num", "Mês"]).sort_values("Mês_Num")
+            df_unit["Custo_Por_Palete"] = df_unit["Valor"] / df_unit["Posições"]
+
+            fig_unit = px.line(
+                df_unit,
+                x="Mês",
+                y="Custo_Por_Palete",
+                color="CD",
+                markers=True,
+                title="Custo Real Efetivo por Palete Armazenado (R$/Palete)",
+                color_discrete_map=CORES_CDS,
+            )
+            fig_unit.update_traces(line=dict(width=3))
+            fig_unit.update_layout(
+                height=400,
+                plot_bgcolor="white",
+                paper_bgcolor="white",
+                hovermode="x unified",
+                xaxis=dict(title=""),
+                yaxis=dict(title="R$ por Palete", gridcolor="#F1F5F9"),
+                legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="right", x=1, title=""),
+            )
+            st.plotly_chart(fig_unit, use_container_width=True)
+
+    st.divider()
+
+    st.subheader("Mapa de Calor: Concentração de Gastos por Rubrica e Mês")
+    piv_heat = df_filt.pivot_table(
+        index="Rubrica",
+        columns="Mês",
+        values="Valor",
+        aggfunc="sum",
+        fill_value=0,
+    )
+    cols_heat = [m for m in MESES if m in piv_heat.columns]
+    piv_heat = piv_heat[cols_heat]
+    piv_heat["Total_Temp"] = piv_heat.sum(axis=1)
+    piv_heat = piv_heat.sort_values("Total_Temp", ascending=False).head(15).drop(columns=["Total_Temp"])
+
+    fig_heat = px.imshow(
+        piv_heat,
+        labels=dict(x="Mês", y="Rubrica", color="Valor (R$)"),
+        aspect="auto",
+        color_continuous_scale="Greens",
+        text_auto=".2s",
+    )
+    fig_heat.update_layout(
+        height=520,
+        paper_bgcolor="white",
+        xaxis=dict(title=""),
+        yaxis=dict(title=""),
+    )
+    st.plotly_chart(fig_heat, use_container_width=True)

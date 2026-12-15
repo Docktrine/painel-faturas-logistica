@@ -357,8 +357,8 @@ tab1, tab2, tab3, tab4, tab5 = st.tabs([
     "📈 Evolução & Participação",
     "🔥 Raio-X de Ofensores (Extras)",
     "📦 Ocupação vs. Ociosidade",
-    "📑 Matriz Detalhada",
-    "💡 Eficiência & Mapa de Calor"
+    "💡 Eficiência & Mapa de Calor",
+    "📑 Matriz Detalhada"
 ])
 
 with tab1:
@@ -535,7 +535,7 @@ with tab3:
                     st.markdown("<br>", unsafe_allow_html=True)
                     st.success("\n".join(linhas_texto))
 
-with tab4:
+with tab5:
     st.subheader("Detalhamento Completo por Operador e Rubrica")
     piv = df_filt.pivot_table(
         index=["CD", "Categoria", "Rubrica"],
@@ -557,7 +557,7 @@ with tab4:
         file_name="custos_logisticos_consolidado.csv",
         mime="text/csv",
     )
-with tab5:
+with tab4:
     st.subheader("Análise de Eficiência Contratual, Fixo vs. Variável e Sazonalidade")
 
     col_ef1, col_ef2 = st.columns(2)

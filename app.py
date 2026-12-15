@@ -516,6 +516,21 @@ with tab1:
             st.info("Selecione a partir de Fevereiro para ativar o radar de desvios.")
 
 with tab2:
+    soma_tot_cd = (
+        df_filt.groupby("CD", as_index=False)["Valor"]
+        .sum()
+        .sort_values("Valor", ascending=False)
+    )
+    cols_cards_tot = st.columns(len(soma_tot_cd))
+    for idx_cd, (_, row_cd) in enumerate(soma_tot_cd.iterrows()):
+        pct_cd = (row_cd["Valor"] / total_geral * 100) if total_geral > 0 else 0
+        cols_cards_tot[idx_cd].metric(
+            label=f"🏭 {row_cd['CD']}",
+            value=formatar_brl(row_cd["Valor"]),
+            delta=f"{pct_cd:.1f}% do orçamento",
+            delta_color="off",
+        )
+    st.markdown("<br>", unsafe_allow_html=True)    
     g1, g2 = st.columns([2, 1])
     with g1:
         df_evol = (
@@ -570,6 +585,21 @@ with tab3:
     if df_ext.empty:
         st.info("Nenhuma despesa extra registrada para os filtros selecionados.")
     else:
+        soma_ext_cd = (
+            df_ext.groupby("CD", as_index=False)["Valor"]
+            .sum()
+            .sort_values("Valor", ascending=False)
+        )
+        cols_cards_ext = st.columns(len(soma_ext_cd))
+        for idx_cd, (_, row_cd) in enumerate(soma_ext_cd.iterrows()):
+            pct_cd = (row_cd["Valor"] / total_extras * 100) if total_extras > 0 else 0
+            cols_cards_ext[idx_cd].metric(
+                label=f"🏭 {row_cd['CD']}",
+                value=formatar_brl(row_cd["Valor"]),
+                delta=f"{pct_cd:.1f}% dos extras",
+                delta_color="off",
+            )
+        st.markdown("<br>", unsafe_allow_html=True)        
         col_r1, col_r2 = st.columns([1.6, 1])
         with col_r1:
             df_rank = (

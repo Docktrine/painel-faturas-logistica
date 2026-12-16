@@ -704,9 +704,6 @@ with tab3:
                 yaxis=dict(title="Gastos Extras (R$)", gridcolor="#F1F5F9"),
             )
             st.plotly_chart(fig_ext_area, use_container_width=True)
-
-with tab4:
-    st.subheader("Capacidade Contratada vs. Posições Utilizadas")
 with tab4:
     st.subheader("Capacidade Contratada vs. Posições Utilizadas")
     df_sob_demanda = df_ocupacao[

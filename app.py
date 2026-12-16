@@ -5,7 +5,7 @@ import streamlit as st
 
 st.set_page_config(
     page_title="Painel Executivo de Custos Logísticos",
-    page_icon="📊",
+    page_icon="📊",processar_arquivo_faturas
     layout="wide",
 )
 
@@ -223,11 +223,8 @@ def processar_arquivo_faturas(file_bytes, file_name):
                 else:
                     custo_unit = 68.33
 
-                # Brasfrigo e Friozem Colombo pagam apenas o pico usado (sem piso fixo cobrado)
-                contrato_fixo = (
-                    "Não há posições fixas" not in col0
-                    and bloco_atual not in ["Brasfrigo", "Friozem Colombo"]
-                )
+                # Sapucaia e Friosul possuem mínimo fixo contratado; Brasfrigo e Colombo pagam pelo pico usado
+                contrato_fixo = bloco_atual in ["Friozem Sapucaia", "Friosul"]
 
                 for m_idx, mes in enumerate(MESES):
                     if modo_quinzenal:
@@ -783,21 +780,39 @@ with tab4:
                 posicoes_pagas_vazias = fixos["Sobra"].sum()
                 impacto_financeiro = (fixos["Sobra"] * fixos["Custo_Unit"]).sum()
 
-                titulo_resumo = f"**Resumo de Ociosidade ({', '.join(meses_sel) if len(meses_sel) <= 2 else 'Período Selecionado'}):**\n"
+                titulo_resumo = f"**Resumo de Capacidade ({', '.join(meses_sel) if len(meses_sel) <= 2 else 'Período Selecionado'}):**\n"
                 linhas_texto = [titulo_resumo]
-                for (cd_r, est_r), grp_r in piv_resumo.groupby(["CD", "Estrutura"]):
-                    media_oc = grp_r["Pct_Ociosa"].mean()
-                    tipo_contrato = "mínimo contratado" if grp_r["Contrato_Fixo"].iloc[0] else "capacidade de referência"
-                    linhas_texto.append(f"- **{cd_r} ({est_r}):** ~{media_oc:.1f}% abaixo do {tipo_contrato}")
 
-                linhas_texto.append(f"- **Total de Posições Ociosas Pagas (Contratos Fixos):** {posicoes_pagas_vazias:,.0f} paletes".replace(",", "."))
-                linhas_texto.append(f"- **Impacto Financeiro Estimado:** {formatar_brl(impacto_financeiro)}")
+                linhas_texto.append("**1. Contratos com Mínimo Fixo (Geram Ociosidade):**")
+                if not fixos.empty:
+                    for (cd_r, est_r), grp_r in fixos.groupby(["CD", "Estrutura"]):
+                        media_oc = grp_r["Pct_Ociosa"].mean()
+                        sobra_cd = grp_r["Sobra"].sum()
+                        linhas_texto.append(
+                            f"- **{cd_r} ({est_r}):** ~{media_oc:.1f}% abaixo do piso ({sobra_cd:,.0f} paletes ociosos)".replace(",", ".")
+                        )
+                    media_mensal_oc = posicoes_pagas_vazias / max(1, len(meses_sel))
+                    linhas_texto.append(
+                        f"- **Total de Posições Ociosas Pagas:** {posicoes_pagas_vazias:,.0f} paletes "
+                        f"(média de {media_mensal_oc:,.0f} paletes/mês)".replace(",", ".")
+                    )
+                    linhas_texto.append(f"- **Impacto Financeiro Estimado:** {formatar_brl(impacto_financeiro)}")
+                else:
+                    linhas_texto.append("- Nenhum contrato fixo selecionado.")
+
+                sob_dem = piv_resumo[piv_resumo["Contrato_Fixo"] == False]
+                if not sob_dem.empty:
+                    linhas_texto.append("\n**2. Contratos Sob Demanda (Sem Custo de Ociosidade):**")
+                    for (cd_r, est_r), grp_r in sob_dem.groupby(["CD", "Estrutura"]):
+                        uso_medio = (grp_r["Utilizada"] / grp_r["Contratada"] * 100).mean()
+                        linhas_texto.append(
+                            f"- **{cd_r} ({est_r}):** ~{uso_medio:.1f}% de utilização do teto reservado (pago apenas o pico usado)"
+                        )
 
                 alvo_col = cols_oc[len(grupos_oc) % 2]
                 with alvo_col:
                     st.markdown("<br>", unsafe_allow_html=True)
                     st.success("\n".join(linhas_texto))
-
 with tab6:
     st.subheader("Detalhamento Completo por Operador e Rubrica")
     piv = df_filt.pivot_table(

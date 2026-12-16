@@ -5,7 +5,7 @@ import streamlit as st
 
 st.set_page_config(
     page_title="Painel Executivo de Custos Logísticos",
-    page_icon="📊",processar_arquivo_faturas
+    page_icon="📊",
     layout="wide",
 )
 

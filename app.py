@@ -211,19 +211,32 @@ def processar_arquivo_faturas(file_bytes, file_name):
             if "Posições Contratadas" in col0 or "Posições Utilizadas" in col0:
                 tipo_ocup = "Contratada" if "Contratadas" in col0 else "Utilizada"
                 estrutura = "Porta-Paletes" if "Porta Paletes" in col0 else "Drive-in"
+
                 if estrutura == "Porta-Paletes":
                     custo_unit = 128.00
-                elif bloco_atual == "Friozem Sapucaia":
+                elif bloco_atual in ["Friozem Sapucaia", "Friozem Colombo"]:
                     custo_unit = 77.45
                 elif bloco_atual == "Brasfrigo":
                     custo_unit = 75.02
+                elif bloco_atual == "Friosul":
+                    custo_unit = 80.00
                 else:
                     custo_unit = 68.33
-                contrato_fixo = "Não há posições fixas" not in col0
+
+                # Brasfrigo e Friozem Colombo pagam apenas o pico usado (sem piso fixo cobrado)
+                contrato_fixo = (
+                    "Não há posições fixas" not in col0
+                    and bloco_atual not in ["Brasfrigo", "Friozem Colombo"]
+                )
 
                 for m_idx, mes in enumerate(MESES):
-                    c_idx = 1 + (m_idx * 2) if modo_quinzenal else 1 + m_idx
-                    val = limpar_valor(pegar_celula(c_idx))
+                    if modo_quinzenal:
+                        v1 = limpar_valor(pegar_celula(1 + (m_idx * 2)))
+                        v2 = limpar_valor(pegar_celula(2 + (m_idx * 2)))
+                        val = max(v1, v2)
+                    else:
+                        val = limpar_valor(pegar_celula(1 + m_idx))
+
                     if val > 0:
                         registros_ocupacao.append({
                             "CD": bloco_atual,
@@ -274,7 +287,46 @@ def processar_arquivo_faturas(file_bytes, file_name):
                         "Valor": val_mes,
                     })
 
-    return pd.DataFrame(registros_custos), pd.DataFrame(registros_ocupacao)
+    df_c = pd.DataFrame(registros_custos)
+    df_o = pd.DataFrame(registros_ocupacao)
+
+    # Preenche automaticamente meses sem posição lançada dividindo ARMAZENAGEM pelo valor unitário
+    precos_pico = {
+        "Friozem Colombo": 77.45,
+        "Brasfrigo": 75.02,
+    }
+    novos_picos = []
+    if not df_c.empty:
+        for cd_nome, preco_unit in precos_pico.items():
+            df_arm = df_c[
+                (df_c["CD"] == cd_nome)
+                & (df_c["Rubrica"].str.strip().str.upper() == "ARMAZENAGEM")
+            ]
+            for _, r_arm in df_arm.iterrows():
+                ja_existe = (
+                    not df_o.empty
+                    and not df_o[
+                        (df_o["CD"] == cd_nome)
+                        & (df_o["Tipo"] == "Utilizada")
+                        & (df_o["Mês_Num"] == r_arm["Mês_Num"])
+                    ].empty
+                )
+                if not ja_existe and r_arm["Valor"] > 0:
+                    novos_picos.append({
+                        "CD": cd_nome,
+                        "Estrutura": "Drive-in",
+                        "Tipo": "Utilizada",
+                        "Contrato_Fixo": False,
+                        "Custo_Unit": preco_unit,
+                        "Mês_Num": r_arm["Mês_Num"],
+                        "Mês": r_arm["Mês"],
+                        "Posições": round(r_arm["Valor"] / preco_unit),
+                    })
+
+    if novos_picos:
+        df_o = pd.concat([df_o, pd.DataFrame(novos_picos)], ignore_index=True)
+
+    return df_c, df_o
 
 col_logo, col_tit, col_up = st.columns([0.55, 2.05, 1.1])
 with col_logo:
@@ -655,6 +707,37 @@ with tab3:
 
 with tab4:
     st.subheader("Capacidade Contratada vs. Posições Utilizadas")
+with tab4:
+    st.subheader("Capacidade Contratada vs. Posições Utilizadas")
+    df_sob_demanda = df_ocupacao[
+        (df_ocupacao["CD"].isin(cds_sel))
+        & (df_ocupacao["Mês"].isin(meses_sel))
+        & (df_ocupacao["Contrato_Fixo"] == False)
+    ]
+    if not df_sob_demanda.empty:
+        piv_sd = df_sob_demanda.pivot_table(
+            index=["CD", "Mês_Num", "Mês"],
+            columns="Tipo",
+            values="Posições",
+            aggfunc="sum",
+        ).reset_index()
+
+        if "Contratada" in piv_sd.columns and "Utilizada" in piv_sd.columns:
+            estouros = piv_sd[piv_sd["Utilizada"] > piv_sd["Contratada"]]
+            if not estouros.empty:
+                for _, r_est in estouros.iterrows():
+                    excesso = int(r_est["Utilizada"] - r_est["Contratada"])
+                    st.warning(
+                        f"⚠️ **Alerta de Teto ({r_est['CD']} — {r_est['Mês']}):** "
+                        f"Utilizadas **{int(r_est['Utilizada'])}** posições contra **{int(r_est['Contratada'])}** contratadas "
+                        f"(**+{excesso} posições excedentes**)."
+                    )
+            else:
+                st.info(
+                    "ℹ️ **Contratos Sob Demanda (Brasfrigo / Friozem Colombo):** "
+                    "Pagamento exclusivo pelo pico utilizado no mês (sem custo de ociosidade) e dentro do limite reservado."
+                )
+    
     df_oc_filt = df_ocupacao[
         (df_ocupacao["CD"].isin(cds_sel))
         & (df_ocupacao["Mês"].isin(meses_sel))

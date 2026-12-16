@@ -139,10 +139,12 @@ def processar_arquivo_faturas(file_bytes, file_name):
 
     registros_custos = []
     registros_ocupacao = []
+    precos_planilha = {}
 
     for nome_aba, linhas in abas_linhas:
         bloco_atual = None
         modo_quinzenal = False
+        ultima_estrutura = "Drive-in"
         aba_upper = nome_aba.upper()
 
         if "SAPUCAIA" in aba_upper:
@@ -165,6 +167,7 @@ def processar_arquivo_faturas(file_bytes, file_name):
             if "Acompanhamento Faturas Friozem Sapucaia" in col0:
                 bloco_atual = "Friozem Sapucaia"
                 modo_quinzenal = False
+                ultima_estrutura = "Drive-in"
                 continue
             elif "Acompanhamento Faturas Friozem Colombo" in col0:
                 prox_linha = linhas[idx + 1] if idx + 1 < len(linhas) else []
@@ -176,13 +179,16 @@ def processar_arquivo_faturas(file_bytes, file_name):
                 else:
                     bloco_atual = "Friozem Colombo"
                     modo_quinzenal = False
+                ultima_estrutura = "Drive-in"
                 continue
             elif "POSIÇÕES CONTRATADAS 3000" in col0:
                 bloco_atual = "Friosul"
                 modo_quinzenal = False
+                ultima_estrutura = "Drive-in"
             elif col0.startswith("Serbom"):
                 bloco_atual = "Serbom"
                 modo_quinzenal = True
+                ultima_estrutura = "Drive-in"
                 continue
             elif "Custo por posição conforme contrato" in col0:
                 bloco_atual = None
@@ -208,25 +214,48 @@ def processar_arquivo_faturas(file_bytes, file_name):
             def pegar_celula(indice):
                 return row[indice] if indice < len(row) else 0
 
+            if "VALOR POR POSIÇÃO" in col0.upper() or "VALOR POR PALETE" in col0.upper():
+                for m_idx, mes in enumerate(MESES):
+                    if modo_quinzenal:
+                        v1 = limpar_valor(pegar_celula(1 + (m_idx * 2)))
+                        v2 = limpar_valor(pegar_celula(2 + (m_idx * 2)))
+                        p_val = max(v1, v2)
+                    else:
+                        p_val = limpar_valor(pegar_celula(1 + m_idx))
+
+                    if p_val > 0:
+                        precos_planilha[(bloco_atual, ultima_estrutura, m_idx + 1)] = p_val
+                        for reg in registros_ocupacao:
+                            if (
+                                reg["CD"] == bloco_atual
+                                and reg["Estrutura"] == ultima_estrutura
+                                and reg["Mês_Num"] == (m_idx + 1)
+                            ):
+                                reg["Custo_Unit"] = p_val
+                continue
+
             if "Posições Contratadas" in col0 or "Posições Utilizadas" in col0:
                 tipo_ocup = "Contratada" if "Contratadas" in col0 else "Utilizada"
                 estrutura = "Porta-Paletes" if "Porta Paletes" in col0 else "Drive-in"
+                ultima_estrutura = estrutura
 
-                if estrutura == "Porta-Paletes":
-                    custo_unit = 128.00
-                elif bloco_atual in ["Friozem Sapucaia", "Friozem Colombo"]:
-                    custo_unit = 77.45
-                elif bloco_atual == "Brasfrigo":
-                    custo_unit = 75.02
-                elif bloco_atual == "Friosul":
-                    custo_unit = 80.00
-                else:
-                    custo_unit = 68.33
-
-                # Sapucaia e Friosul possuem mínimo fixo contratado; Brasfrigo e Colombo pagam pelo pico usado
-                contrato_fixo = bloco_atual in ["Friozem Sapucaia", "Friosul"]
+                contrato_fixo = bloco_atual not in ["Brasfrigo", "Friozem Colombo"]
 
                 for m_idx, mes in enumerate(MESES):
+                    mes_num = m_idx + 1
+                    if estrutura == "Porta-Paletes":
+                        custo_padrao = 128.00
+                    elif bloco_atual in ["Friozem Sapucaia", "Friozem Colombo"]:
+                        custo_padrao = 77.45
+                    elif bloco_atual == "Brasfrigo":
+                        custo_padrao = 75.02
+                    elif bloco_atual == "Friosul":
+                        custo_padrao = 80.00
+                    else:
+                        custo_padrao = 68.33
+
+                    custo_unit = precos_planilha.get((bloco_atual, estrutura, mes_num), custo_padrao)
+
                     if modo_quinzenal:
                         v1 = limpar_valor(pegar_celula(1 + (m_idx * 2)))
                         v2 = limpar_valor(pegar_celula(2 + (m_idx * 2)))
@@ -241,7 +270,7 @@ def processar_arquivo_faturas(file_bytes, file_name):
                             "Tipo": tipo_ocup,
                             "Contrato_Fixo": contrato_fixo,
                             "Custo_Unit": custo_unit,
-                            "Mês_Num": m_idx + 1,
+                            "Mês_Num": mes_num,
                             "Mês": mes,
                             "Posições": val,
                         })
@@ -287,25 +316,27 @@ def processar_arquivo_faturas(file_bytes, file_name):
     df_c = pd.DataFrame(registros_custos)
     df_o = pd.DataFrame(registros_ocupacao)
 
-    # Preenche automaticamente meses sem posição lançada dividindo ARMAZENAGEM pelo valor unitário
-    precos_pico = {
+    precos_padrao_pico = {
         "Friozem Colombo": 77.45,
         "Brasfrigo": 75.02,
     }
     novos_picos = []
     if not df_c.empty:
-        for cd_nome, preco_unit in precos_pico.items():
+        for cd_nome, preco_fallback in precos_padrao_pico.items():
             df_arm = df_c[
                 (df_c["CD"] == cd_nome)
                 & (df_c["Rubrica"].str.strip().str.upper() == "ARMAZENAGEM")
             ]
             for _, r_arm in df_arm.iterrows():
+                mes_n = int(r_arm["Mês_Num"])
+                preco_unit = precos_planilha.get((cd_nome, "Drive-in", mes_n), preco_fallback)
+
                 ja_existe = (
                     not df_o.empty
                     and not df_o[
                         (df_o["CD"] == cd_nome)
                         & (df_o["Tipo"] == "Utilizada")
-                        & (df_o["Mês_Num"] == r_arm["Mês_Num"])
+                        & (df_o["Mês_Num"] == mes_n)
                     ].empty
                 )
                 if not ja_existe and r_arm["Valor"] > 0:
@@ -315,7 +346,7 @@ def processar_arquivo_faturas(file_bytes, file_name):
                         "Tipo": "Utilizada",
                         "Contrato_Fixo": False,
                         "Custo_Unit": preco_unit,
-                        "Mês_Num": r_arm["Mês_Num"],
+                        "Mês_Num": mes_n,
                         "Mês": r_arm["Mês"],
                         "Posições": round(r_arm["Valor"] / preco_unit),
                     })
